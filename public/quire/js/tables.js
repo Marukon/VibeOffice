@@ -79,6 +79,77 @@
   const fresh = (props) => { const o = L.clone(props); delete o.x; return o; };
   const newCellLike = (cell, span) => { const tc = fresh(cell.tcPr); delete tc.vMerge; delete tc.span; if (span > 1) tc.span = span; return D.cell([emptyLike(cell)], tc); };
 
+  /* ================= clipboard ================= */
+  // A rectangular selection is not a linear paragraph range. Build every
+  // clipboard format from the same cells, including empty grid positions.
+  T.copyCells = function (sel) {
+    const { tbl, r0, r1, c0, c1 } = sel, map = R.tblMap(tbl);
+    const table = D.table([], tbl.grid.slice(c0, c1 + 1), L.clone(tbl.tblPr));
+    const lines = [];
+    for (let r = r0; r <= r1; r++) {
+      const cells = [], fields = Array(c1 - c0 + 1).fill('');
+      let col = c0;
+      for (const m of map[r]) {
+        const start = Math.max(c0, m.c0), end = Math.min(c1 + 1, m.c0 + m.span);
+        if (end <= start) continue;
+        while (col < start) { cells.push(D.cell()); col++; }
+        const props = L.clone(m.cell.tcPr);
+        if (end - start > 1) props.span = end - start; else delete props.span;
+        const cell = D.cell(m.hidden ? null : L.clone(m.cell.blocks), props);
+        cells.push(cell);
+        col = end;
+        const paras = [];
+        D.walk(cell, p => { if (p.t === 'p') paras.push(D.plainText(p, { skipDeleted: true })); });
+        const text = paras.join('\n');
+        fields[start - c0] = /[\t\r\n"]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
+      }
+      while (col <= c1) { cells.push(D.cell()); col++; }
+      const tr = L.clone(tbl.rows[r].trPr);
+      delete tr.gridBefore; delete tr.gridAfter;
+      table.rows.push(D.row(cells, tr));
+      lines.push(fields.join('\t'));
+    }
+    cleanMerges(table);
+    fixWidths(table);
+    return { blocks: [table], text: lines.join('\r\n') };
+  };
+  // Validate the complete grid before touching the document. The destination
+  // owns its table, row and cell properties, including widths and borders.
+  T.pasteCells = function (sel, source, opts) {
+    const { cells, r0, r1, c0, c1 } = sel, h = r1 - r0 + 1, w = c1 - c0 + 1;
+    const table = source?.t === 'tbl', rows = table ? source.rows : source;
+    const merged = c => c.tcPr.vMerge || c.tcPr.span > 1;
+    const fits = row => table
+      ? !row.trPr.gridBefore && !row.trPr.gridAfter && row.cells.length === w && !row.cells.some(merged)
+      : row.length === w;
+    if (!rows || rows.length !== h || !rows.every(fits) || cells.length !== h * w || cells.some(merged)) {
+      L.ui.msg('Select unmerged cells with the same number of rows and columns as the copied cells.', { icon: 'warn' });
+      return false;
+    }
+    return E.edit(L.N('Paste'), () => {
+      const src = table && O.preparePaste([source], opts)[0].rows;
+      let end;
+      for (let i = 0; i < cells.length; i++) {
+        const cell = cells[i], r = Math.floor(i / w), c = i % w;
+        const blocks = src && src[r].cells[c].blocks;
+        if (O.tracking()) {
+          const last = D.lastPara(cell.blocks);
+          const pos = O.deleteRange(firstPos(cell), D.pos(last, D.plen(last)));
+          end = blocks ? O.insertPrepared(pos, blocks, opts) : O.insertPlain(pos, rows[r][c]);
+        } else if (blocks) {
+          D.touchList(cell).blocks = blocks;
+          const last = D.lastPara(blocks);
+          end = D.pos(last, D.plen(last));
+        } else {
+          const fmt = O.inheritRPr(firstPos(cell));
+          D.touchList(cell).blocks = [emptyLike(cell)];
+          end = O.insertPlain(firstPos(cell), rows[r][c], fmt);
+        }
+      }
+      return end;
+    });
+  };
+
   /* ================= insert ================= */
   T.insert = function (nr, nc, opts) {
     opts = opts || {};
@@ -871,11 +942,11 @@
       if (!isNaN(n)) out.push(n);
       return out;
     };
-    const FN = {
+    const FN = L.table({
       SUM: (v) => v.reduce((a, b) => a + b, 0), AVERAGE: (v) => (v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0), PRODUCT: (v) => v.reduce((a, b) => a * b, 1),
       MIN: (v) => Math.min(...v), MAX: (v) => Math.max(...v), COUNT: (v) => v.length, ABS: (v) => Math.abs(v[0]), INT: (v) => Math.trunc(v[0]), ROUND: (v) => { const k = Math.pow(10, v[1] || 0); return Math.round(v[0] * k) / k; },
       MOD: (v) => v[0] % v[1], SIGN: (v) => Math.sign(v[0]), AND: (v) => (v.every(Boolean) ? 1 : 0), OR: (v) => (v.some(Boolean) ? 1 : 0), NOT: (v) => (v[0] ? 0 : 1), TRUE: () => 1, FALSE: () => 0, IF: (v) => (v[0] ? v[1] : v[2]), DEFINED: (v) => (v.length ? 1 : 0),
-    };
+    });
     /* bookmark values */
     const bm = (name) => { const r = L.fields && L.fields.bookmarkText ? L.fields.bookmarkText(name) : null; return r == null ? NaN : parseNum(r, true); };
     let src = String(expr).replace(/^\s*=\s*/, '').replace(/\\#.*$/, '').replace(/\\\*.*$/, '').trim();
@@ -1031,7 +1102,7 @@
   const BD = (val, sz, color) => ({ val, sz: sz || 0.5, color: color || 'auto' });
   const all = (b) => ({ top: b, left: b, bottom: b, right: b, insideH: b, insideV: b });
   const SH = (fill, val, color) => ({ val: val || 'clear', fill, color: color || 'auto' });
-  T.STYLES = {
+  T.STYLES = L.table({
     'Table Simple 1': { tblPr: { borders: { top: BD('single', 1.5, '008000'), bottom: BD('single', 1.5, '008000') } }, cond: { firstRow: { tcPr: { borders: { bottom: BD('single', 0.75, '008000') } } }, lastRow: { tcPr: { borders: { top: BD('single', 0.75, '008000') } } } } },
     'Table Simple 2': { cond: { firstRow: { rPr: { b: true }, tcPr: { borders: { bottom: BD('single', 1.5, '000000') } } }, lastRow: { rPr: { b: true }, tcPr: { borders: { top: BD('single', 1.5, '000000') } } }, lastCol: { rPr: { b: true }, tcPr: { borders: { left: BD('single', 1.5, '000000') } } }, band1Vert: { tcPr: { borders: { right: BD('single', 0.5) } } } } },
     'Table Simple 3': { tblPr: { borders: { top: BD('single', 1.5), bottom: BD('single', 1.5), left: BD('single', 1.5), right: BD('single', 1.5) } }, cond: { firstRow: { rPr: { b: true, color: 'FFFFFF' }, tcPr: { shd: SH('000000', 'solid', '000000') } } } },
@@ -1075,7 +1146,7 @@
     'Table Web 2': { tblPr: { spacing: 1.5, borders: all(BD('inset', 0.75)) }, cond: {} },
     'Table Web 3': { tblPr: { spacing: 1.5, borders: all(BD('outset', 2.25)) }, cond: {} },
     'Table Grid': null,
-  };
+  });
   T.styleId = (name) => (name === 'Table Grid' ? 'TableGrid' : name.replace(/[^A-Za-z0-9]/g, ''));
   T.ensureStyle = function (idOrName) {
     const d = doc();

@@ -115,7 +115,7 @@
     if (!row) return '';
     const k = norm(name);
     let i = d.fields.findIndex((f) => norm(f) === k);
-    if (i < 0) { const alias = { firstname: ['first', 'fname', 'givenname'], lastname: ['last', 'lname', 'surname', 'familyname'], addressline1: ['address', 'address1', 'street'], zipcode: ['zip', 'postalcode', 'postcode'], state: ['province', 'region'], companyname: ['company', 'organization'] }[k] || []; i = d.fields.findIndex((f) => alias.includes(norm(f))); }
+    if (i < 0) { const alias = { __proto__: null, firstname: ['first', 'fname', 'givenname'], lastname: ['last', 'lname', 'surname', 'familyname'], addressline1: ['address', 'address1', 'street'], zipcode: ['zip', 'postalcode', 'postcode'], state: ['province', 'region'], companyname: ['company', 'organization'] }[k] || []; i = d.fields.findIndex((f) => alias.includes(norm(f))); }
     return i >= 0 ? row[i] : '';
   };
   const fieldFor = (want) => { const d = MM.data; if (!d) return null; const k = norm(want); const f = d.fields.find((x) => norm(x) === k) || d.fields.find((x) => norm(x).includes(k)); return f || null; };
@@ -292,6 +292,7 @@
     const out = D.newDoc();
     out.styles = L.clone(src.styles); out.numbering = L.clone(src.numbering); out.defaults = L.clone(src.defaults); out.settings = L.clone(src.settings); out.settings.track = false;
     out.hf = L.clone(src.hf); out.theme = L.clone(src.theme); out.sect = L.clone(src.sect); out.props = Object.assign({}, src.props, { title: (src.props.title || A().fileName) + ' (merged)' });
+    D.revive(out);
     out.main.blocks = [];
     const cursor = { records: recs, index: 0 };
     while (cursor.index < recs.length) {

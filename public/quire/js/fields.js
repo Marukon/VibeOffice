@@ -27,7 +27,7 @@
   /** {type, args:[...], sw:{'\\o':'1-3', '\\h':true, '\\*':['MERGEFORMAT']}} */
   F.parse = function (instr) {
     const toks = F.tokens(instr);
-    const res = { type: '', args: [], sw: {}, fmt: [] };
+    const res = { type: '', args: [], sw: L.dict(), fmt: [] };
     if (!toks.length) return res;
     const first = toks.shift();
     res.type = (first.v || '').toUpperCase();
@@ -50,8 +50,8 @@
     }
     return res;
   };
-  const ARGSW = { TOC: 'abcdflpst', INDEX: 'bcdefghklps', REF: 'd', SEQ: 'rs', XE: 'frty', TC: 'fl', MERGEFIELD: 'bf', HYPERLINK: 'lot', SYMBOL: 'fs', INCLUDEPICTURE: 'c', FILLIN: 'd', ASK: 'd', NOTEREF: '', PAGEREF: '', STYLEREF: '', DATE: '', TIME: '', PAGE: '', NUMPAGES: '', AUTHOR: '', TITLE: '', FILENAME: '' };
-  const OPTARG = { TOC: 'no' };
+  const ARGSW = L.table({ TOC: 'abcdflpst', INDEX: 'bcdefghklps', REF: 'd', SEQ: 'rs', XE: 'frty', TC: 'fl', MERGEFIELD: 'bf', HYPERLINK: 'lot', SYMBOL: 'fs', INCLUDEPICTURE: 'c', FILLIN: 'd', ASK: 'd', NOTEREF: '', PAGEREF: '', STYLEREF: '', DATE: '', TIME: '', PAGE: '', NUMPAGES: '', AUTHOR: '', TITLE: '', FILENAME: '' });
+  const OPTARG = L.table({ TOC: 'no' });
 
   /* ================= formatting switches ================= */
   const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -255,7 +255,7 @@
       case 'USERINITIALS': return fmt(f.args[0] || L.store.get('userInitials', '') || O.initials());
       case 'USERADDRESS': return fmt(f.args[0] || L.store.get('userAddress', ''));
       case 'NUMWORDS': case 'NUMCHARS': case 'NUMPARAS': { const st = D.stats(D.allParas(d)); return num(t === 'NUMWORDS' ? st.words : t === 'NUMCHARS' ? st.charsNoSp : st.paras); }
-      case 'DOCPROPERTY': { const k = (f.args[0] || '').toLowerCase(); const map = { title: 'title', subject: 'subject', author: 'creator', keywords: 'keywords', comments: 'description', company: 'company', manager: 'manager', category: 'category', lastsavedby: 'lastModifiedBy' }; if (map[k]) return fmt(docProp(map[k])); const c = d.custom && Object.keys(d.custom).find((x) => x.toLowerCase() === k); if (c) return fmt(String(d.custom[c].v != null ? d.custom[c].v : d.custom[c])); if (k === 'pages') return num(LY.pages.length || 1); if (k === 'words') return num(D.stats(D.allParas(d)).words); return 'Error! Unknown document property name.'; }
+      case 'DOCPROPERTY': { const k = (f.args[0] || '').toLowerCase(); const map = L.table({ title: 'title', subject: 'subject', author: 'creator', keywords: 'keywords', comments: 'description', company: 'company', manager: 'manager', category: 'category', lastsavedby: 'lastModifiedBy' }); if (map[k]) return fmt(docProp(map[k])); const c = d.custom && Object.keys(d.custom).find((x) => x.toLowerCase() === k); if (c) return fmt(String(d.custom[c].v != null ? d.custom[c].v : d.custom[c])); if (k === 'pages') return num(LY.pages.length || 1); if (k === 'words') return num(D.stats(D.allParas(d)).words); return 'Error! Unknown document property name.'; }
       case 'INFO': return F.evaluate((f.args[0] || 'TITLE') + ' ' + (f.args.slice(1).join(' ')), pos);
       case 'QUOTE': return fmt(f.args.join(' '));
       case 'SYMBOL': { const c = f.args[0] || ''; const code = /^0x/i.test(c) ? parseInt(c, 16) : parseInt(c, 10); return isNaN(code) ? '' : L.mapSymbolChar(String.fromCharCode(code), f.sw['\\f'] || 'Symbol') || String.fromCharCode(code); }
@@ -487,7 +487,7 @@
     let lo = 1, hi = 9;
     const useOutline = f.sw['\\o'] != null;
     if (typeof f.sw['\\o'] === 'string') { const m = /(\d)\s*-\s*(\d)/.exec(f.sw['\\o']); if (m) { lo = +m[1]; hi = +m[2]; } }
-    const styleMap = {};
+    const styleMap = L.dict();
     if (typeof f.sw['\\t'] === 'string') { const parts = f.sw['\\t'].split(/[,;]/); for (let i = 0; i + 1 < parts.length; i += 2) styleMap[parts[i].trim().toLowerCase()] = +parts[i + 1]; }
     const seqId = typeof f.sw['\\c'] === 'string' ? f.sw['\\c'].toUpperCase() : null;
     const tcId = typeof f.sw['\\f'] === 'string' ? f.sw['\\f'].toUpperCase() : f.sw['\\f'] ? '' : null;
@@ -800,7 +800,7 @@
     const to = from === 'fn' ? 'en' : 'fn';
     E.edit('Convert Notes', () => {
       D.touchKey(d, 'fn'); D.touchKey(d, 'en');
-      const map = {};
+      const map = L.dict();
       let next = 1;
       for (const id of Object.keys(d[from])) {
         while (d[to][next] != null) next++;
@@ -811,7 +811,7 @@
         d[to][nid] = st;
         map[id] = nid;
       }
-      d[from] = {};
+      d[from] = L.dict();
       D.walk(d.main, (b) => { if (b.t === 'p') { let changed = false; for (const it of b.runs) if (it.t === from && !it.self && map[it.id]) { if (!changed) { D.touch(b); changed = true; } it.t = to; it.id = map[it.id]; it.rPr = Object.assign({}, it.rPr, { style: to === 'fn' ? 'FootnoteReference' : 'EndnoteReference' }); } } });
       d._idxDirty = true;
       return E.sel;
